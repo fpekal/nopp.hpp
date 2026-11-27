@@ -1,8 +1,6 @@
 #pragma once
-#include <filesystem>
 #include <future>
 #include <initializer_list>
-#include <iostream>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -30,108 +28,31 @@ public:
   };
 
   // Create a new EMPTY step
-  static std::shared_ptr<Step> create() {
-    auto ret = std::shared_ptr<Step>{new Step()};
-    ret->self = ret;
-    return ret;
-  }
+  static std::shared_ptr<Step> create();
 
   // Create a new step
-  static std::shared_ptr<Step> create(std::span<const std::string> args) {
-    auto ret = std::shared_ptr<Step>{new Step(args)};
-    ret->self = ret;
-    return ret;
-  }
+  static std::shared_ptr<Step> create(std::span<const std::string> args);
 
   // Create a new step
-  static std::shared_ptr<Step> create(std::initializer_list<std::string> args) {
-    return create(std::span<const std::string>{args.begin(), args.size()});
-  }
+  static std::shared_ptr<Step> create(std::initializer_list<std::string> args);
 
-  // Create a new EMPTY task, put previous as the dependency and return this new
-  // task.
-  std::shared_ptr<Step> add() {
-    auto s = create();
-    s->depend_on(self.lock());
-    return s;
-  }
+  // Create a new EMPTY task, put previous as the dependency and return this
+  // new task.
+  std::shared_ptr<Step> add();
 
   // Create a new task, put previous as the dependency and return this new task.
-  std::shared_ptr<Step> add(std::span<const std::string> args) {
-    auto s = create(std::move(args));
-    s->depend_on(self.lock());
-    return s;
-  }
+  std::shared_ptr<Step> add(std::span<const std::string> args);
 
   // Create a new task, put previous as the dependency and return this new task.
-  std::shared_ptr<Step> add(std::initializer_list<std::string> args) {
-    return add(std::span<const std::string>{args.begin(), args.size()});
-  }
+  std::shared_ptr<Step> add(std::initializer_list<std::string> args);
 
   // Add a dependency. Dependencies run before this step
-  std::shared_ptr<Step> depend_on(std::shared_ptr<Step> other) {
-    dependencies.push_back(other);
-    return self.lock();
-  }
+  std::shared_ptr<Step> depend_on(std::shared_ptr<Step> other);
 
   // Wait for dependencies and then run this step on a new thread.
   // `cout_mutex` is for logging `nopp: ...` lines. All dependencies get the
   // same mutex, so logs won't get mixed together.
-  void run(NOPP &nopp) {
-    // Run step only once
-    if (status != READY)
-      return;
-
-    status = RUNNING;
-    // Separate thread!
-    running_thread = std::jthread{[this, &nopp]() {
-      // Run all dependencies and wait for them
-      {
-        std::vector<std::shared_future<void>> futures;
-
-        for (auto &dep : dependencies) {
-          dep->run(nopp);
-          futures.push_back(dep->get_future());
-        }
-        for (auto &f : futures) {
-          f.wait();
-        }
-      }
-
-      // Run only when this step has some command to run
-      if (args.size() > 0) {
-        // Log on the stdout
-        auto lock = get_cout_lock(nopp);
-        std::cout << "nopp: ";
-        for (auto &a : args) {
-          if (has_space(a))
-            std::cout << '\'' << a << "' ";
-          else
-            std::cout << a << ' ';
-        }
-        std::cout << '\n';
-        lock.unlock();
-
-        // Run execvp() with step's command
-        pid_t pid = fork();
-        if (pid == 0) {
-          std::vector<char *> buf;
-          for (auto &a : args) {
-            buf.push_back(const_cast<char *>(a.c_str()));
-          }
-          buf.push_back(0);
-          execvp(args[0].c_str(), buf.data());
-        }
-
-        // Wait for this step to end
-        waitpid(pid, nullptr, 0);
-      }
-
-      // This step has done running/there was nothing to run
-      promise.set_value();
-      status = DONE;
-    }};
-  }
+  void run(NOPP &nopp);
 
   // Get a future of this step.
   std::shared_future<void> get_future() { return future; }
@@ -141,15 +62,7 @@ private:
   Step() { future = promise.get_future().share(); }
 
   // Run the process args[0] with args[1..] arguments
-  explicit Step(std::span<const std::string> args) {
-    this->args.reserve(args.size());
-    for (auto &a : args) {
-      this->args.push_back(a);
-    }
-    future = promise.get_future().share();
-  }
-
-  std::unique_lock<std::mutex> get_cout_lock(NOPP &nopp);
+  Step(std::span<const std::string> args);
 
   std::weak_ptr<Step> self;
 
@@ -167,92 +80,13 @@ class NOPP {
   friend class Step;
 
 public:
-  NOPP(int argc, char *argv[]) {
-    this->argv = argv;
-    default_action = Step::create();
-    actions.insert({"default", default_action});
-
-    rebuildng_urself_step =
-        Step::create({"g++", "-std=c++26", "-o", argv[0], "nopp.cpp"});
-    action("rebuild_nopp")->depend_on(rebuildng_urself_step);
-
-    argc -= 1; // prog name
-    argv += 1;
-
-    if (argc > 0) {
-      if (argv[0][0] != '-') {
-        selected_action = argv[0];
-
-        argc -= 1;
-        argv += 1;
-      }
-    }
-
-    std::pair<std::string, std::string> new_option;
-    bool parsed_name = false;
-
-    while (argc > 0) {
-      std::string arg = argv[0];
-
-      if (parsed_name == false) {
-        if (arg[0] != '-') {
-          std::cerr << "Option didn't start with '-'\n";
-          exit(1);
-        }
-
-        if (arg.size() == 1) {
-          std::cerr << "Option is just '-'\n";
-          exit(1);
-        }
-
-        if (arg[1] != '-') {
-          for (int i = 1; i < arg.size(); ++i) {
-            options.push_back({std::string{"-"} + arg[i], ""});
-          }
-          argc -= 1;
-          argv += 1;
-          continue;
-        }
-
-        new_option.first = arg;
-        parsed_name = true;
-        argc -= 1;
-        argv += 1;
-        continue;
-      }
-
-      if (arg[0] != '-') {
-        new_option.second = arg;
-        argc -= 1;
-        argv += 1;
-      }
-
-      options.push_back(new_option);
-      new_option = {};
-      parsed_name = false;
-    }
-
-    if (parsed_name) {
-      options.push_back(new_option);
-      new_option = {};
-    }
-  }
+  NOPP(int argc, char *argv[]);
 
   // Read a value of some option provided to the `./nopp`
   template <class T> std::optional<T> option(std::string_view str);
 
   // Rebuild `./nopp` if nopp.cpp changed
-  void rebuild_urself() {
-    auto nopp_time = std::filesystem::last_write_time(argv[0]);
-    auto nopp_source_time = std::filesystem::last_write_time("nopp.cpp");
-
-    if (nopp_time > nopp_source_time)
-      return;
-
-    rebuildng_urself_step->run(*this);
-    rebuildng_urself_step->get_future().wait();
-    execvp(argv[0], argv);
-  }
+  void rebuild_urself();
 
   // It's buildin' time!
   void build() { actions.at(selected_action)->run(*this); }
@@ -261,11 +95,7 @@ public:
   // Add steps as dependencies to run them when action runs
   std::shared_ptr<Step> get_default() { return default_action; }
   // Create a new action runnable using `./nopp action_name`
-  std::shared_ptr<Step> action(std::string_view str) {
-    auto a = Step::create();
-    actions.insert({std::string{str}, a});
-    return a;
-  }
+  std::shared_ptr<Step> action(std::string_view str);
 
 private:
   std::string selected_action = "default";
@@ -283,5 +113,231 @@ private:
 } // namespace NOPP
 
 #ifdef NOPP_IMPLEMENTATION
-#include "impl.cpp"
+#include <algorithm>
+#include <filesystem>
+#include <iostream>
+namespace NOPP {
+bool has_space(std::string str) {
+  return std::ranges::fold_left(
+      str, false, [](bool prev, char c) { return prev || isspace(c); });
+}
+
+std::shared_ptr<Step> Step::create() {
+  auto ret = std::shared_ptr<Step>{new Step()};
+  ret->self = ret;
+  return ret;
+}
+
+std::shared_ptr<Step> Step::create(std::span<const std::string> args) {
+  auto ret = std::shared_ptr<Step>{new Step(args)};
+  ret->self = ret;
+  return ret;
+}
+
+std::shared_ptr<Step> Step::create(std::initializer_list<std::string> args) {
+  return create(std::span<const std::string>{args.begin(), args.size()});
+}
+
+std::shared_ptr<Step> Step::add() {
+  auto s = create();
+  s->depend_on(self.lock());
+  return s;
+}
+
+std::shared_ptr<Step> Step::add(std::span<const std::string> args) {
+  auto s = create(std::move(args));
+  s->depend_on(self.lock());
+  return s;
+}
+
+std::shared_ptr<Step> Step::add(std::initializer_list<std::string> args) {
+  return add(std::span<const std::string>{args.begin(), args.size()});
+}
+
+std::shared_ptr<Step> Step::depend_on(std::shared_ptr<Step> other) {
+  dependencies.push_back(other);
+  return self.lock();
+}
+
+void Step::run(NOPP &nopp) {
+  // Run step only once
+  if (status != READY)
+    return;
+
+  status = RUNNING;
+  // Separate thread!
+  running_thread = std::jthread{[this, &nopp]() {
+    // Run all dependencies and wait for them
+    {
+      std::vector<std::shared_future<void>> futures;
+
+      for (auto &dep : dependencies) {
+        dep->run(nopp);
+        futures.push_back(dep->get_future());
+      }
+      for (auto &f : futures) {
+        f.wait();
+      }
+    }
+
+    // Run only when this step has some command to run
+    if (args.size() > 0) {
+      // Log on the stdout
+      std::unique_lock lock{nopp.cout_mutex};
+      std::cout << "nopp: ";
+      for (auto &a : args) {
+        if (has_space(a))
+          std::cout << '\'' << a << "' ";
+        else
+          std::cout << a << ' ';
+      }
+      std::cout << '\n';
+      lock.unlock();
+
+      // Run execvp() with step's command
+      pid_t pid = fork();
+      if (pid == 0) {
+        std::vector<char *> buf;
+        for (auto &a : args) {
+          buf.push_back(const_cast<char *>(a.c_str()));
+        }
+        buf.push_back(0);
+        execvp(args[0].c_str(), buf.data());
+      }
+
+      // Wait for this step to end
+      waitpid(pid, nullptr, 0);
+    }
+
+    // This step has done running/there was nothing to run
+    promise.set_value();
+    status = DONE;
+  }};
+}
+
+Step::Step(std::span<const std::string> args) {
+  this->args.reserve(args.size());
+  for (auto &a : args) {
+    this->args.push_back(a);
+  }
+  future = promise.get_future().share();
+}
+
+NOPP::NOPP(int argc, char *argv[]) {
+  this->argv = argv;
+  default_action = Step::create();
+  actions.insert({"default", default_action});
+
+  rebuildng_urself_step =
+      Step::create({"g++", "-std=c++26", "-o", argv[0], "nopp.cpp"});
+  action("rebuild_nopp")->depend_on(rebuildng_urself_step);
+
+  argc -= 1; // prog name
+  argv += 1;
+
+  if (argc > 0) {
+    if (argv[0][0] != '-') {
+      selected_action = argv[0];
+
+      argc -= 1;
+      argv += 1;
+    }
+  }
+
+  std::pair<std::string, std::string> new_option;
+  bool parsed_name = false;
+
+  while (argc > 0) {
+    std::string arg = argv[0];
+
+    if (parsed_name == false) {
+      if (arg[0] != '-') {
+        std::cerr << "Option didn't start with '-'\n";
+        exit(1);
+      }
+
+      if (arg.size() == 1) {
+        std::cerr << "Option is just '-'\n";
+        exit(1);
+      }
+
+      if (arg[1] != '-') {
+        for (int i = 1; i < arg.size(); ++i) {
+          options.push_back({std::string{"-"} + arg[i], ""});
+        }
+        argc -= 1;
+        argv += 1;
+        continue;
+      }
+
+      new_option.first = arg;
+      parsed_name = true;
+      argc -= 1;
+      argv += 1;
+      continue;
+    }
+
+    if (arg[0] != '-') {
+      new_option.second = arg;
+      argc -= 1;
+      argv += 1;
+    }
+
+    options.push_back(new_option);
+    new_option = {};
+    parsed_name = false;
+  }
+
+  if (parsed_name) {
+    options.push_back(new_option);
+    new_option = {};
+  }
+}
+
+template <> std::optional<bool> NOPP::option<bool>(std::string_view str) {
+  for (auto &opt : options) {
+    if (opt.first == str)
+      return true;
+  }
+
+  return false;
+}
+
+template <> std::optional<int> NOPP::option<int>(std::string_view str) {
+  for (auto &opt : options) {
+    if (opt.first == str)
+      return std::stoi(opt.second);
+  }
+
+  return {};
+}
+
+template <>
+std::optional<std::string> NOPP::option<std::string>(std::string_view str) {
+  for (auto &opt : options) {
+    if (opt.first == str)
+      return opt.second;
+  }
+
+  return {};
+}
+
+void NOPP::rebuild_urself() {
+  auto nopp_time = std::filesystem::last_write_time(argv[0]);
+  auto nopp_source_time = std::filesystem::last_write_time("nopp.cpp");
+
+  if (nopp_time > nopp_source_time)
+    return;
+
+  rebuildng_urself_step->run(*this);
+  rebuildng_urself_step->get_future().wait();
+  execvp(argv[0], argv);
+}
+
+std::shared_ptr<Step> NOPP::action(std::string_view str) {
+  auto a = Step::create();
+  actions.insert({std::string{str}, a});
+  return a;
+}
+} // namespace NOPP
 #endif
