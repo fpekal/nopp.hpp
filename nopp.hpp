@@ -77,45 +77,44 @@ public:
   // Wait for dependencies and then run this step on a new thread.
   // `cout_mutex` is for logging `nopp: ...` lines. All dependencies get the
   // same mutex, so logs won't get mixed together.
-  //
-  // Maybe this function should be rewritten to not block on waiting for
-  // dependencies?
   void run(NOPP &nopp) {
+    // Run step only once
     if (status != READY)
       return;
 
-    {
-      std::vector<std::future<void>> futures;
-
-      for (auto &dep : dependencies) {
-        futures.push_back(std::async([&dep, &nopp]() {
-          dep->run(nopp);
-          dep->get_future().wait();
-        }));
-      }
-      for (auto &f : futures) {
-        f.wait();
-      }
-    }
-
     status = RUNNING;
-    if (args.size() > 0) {
-      auto lock = get_cout_lock(nopp);
-      std::cout << "nopp: ";
-      for (auto &a : args) {
-        if (has_space(a))
-          std::cout << '\'' << a << "' ";
-        else
-          std::cout << a << ' ';
-      }
-      std::cout << '\n';
-      lock.unlock();
+    // Separate thread!
+    running_thread = std::jthread{[this, &nopp]() {
+      // Run all dependencies and wait for them
+      {
+        std::vector<std::shared_future<void>> futures;
 
-      running_thread = std::jthread{[this]() {
+        for (auto &dep : dependencies) {
+          dep->run(nopp);
+          futures.push_back(dep->get_future());
+        }
+        for (auto &f : futures) {
+          f.wait();
+        }
+      }
+
+      // Run only when this step has some command to run
+      if (args.size() > 0) {
+        // Log on the stdout
+        auto lock = get_cout_lock(nopp);
+        std::cout << "nopp: ";
+        for (auto &a : args) {
+          if (has_space(a))
+            std::cout << '\'' << a << "' ";
+          else
+            std::cout << a << ' ';
+        }
+        std::cout << '\n';
+        lock.unlock();
+
+        // Run execvp() with step's command
         pid_t pid = fork();
-        if (pid != 0) {
-          waitpid(pid, nullptr, 0);
-        } else {
+        if (pid == 0) {
           std::vector<char *> buf;
           for (auto &a : args) {
             buf.push_back(const_cast<char *>(a.c_str()));
@@ -124,13 +123,14 @@ public:
           execvp(args[0].c_str(), buf.data());
         }
 
-        promise.set_value();
-        status = DONE;
-      }};
-    } else {
+        // Wait for this step to end
+        waitpid(pid, nullptr, 0);
+      }
+
+      // This step has done running/there was nothing to run
       promise.set_value();
       status = DONE;
-    }
+    }};
   }
 
   // Get a future of this step.
