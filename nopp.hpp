@@ -1,4 +1,5 @@
 #pragma once
+#include <filesystem>
 #include <future>
 #include <initializer_list>
 #include <map>
@@ -49,6 +50,16 @@ public:
   // Add a dependency. Dependencies run before this step
   std::shared_ptr<Step> depend_on(std::shared_ptr<Step> other);
 
+  // Add a condition to fulfill.
+  // All conditions are OR-ed together. If any condition is true, the task won't
+  // be skipped.
+  std::shared_ptr<Step> add_cond(std::function<bool()> cond);
+
+  // Add a condition to fulfill.
+  // Run this task if input_file is newer than output_file.
+  std::shared_ptr<Step> in_out(std::filesystem::path input_file,
+                               std::filesystem::path output_file);
+
   // Wait for dependencies and then run this step on a new thread.
   // `cout_mutex` is for logging `nopp: ...` lines. All dependencies get the
   // same mutex, so logs won't get mixed together.
@@ -67,6 +78,7 @@ private:
   std::weak_ptr<Step> self;
 
   Status status = READY;
+  std::vector<std::function<bool()>> conditions;
   std::vector<std::shared_ptr<Step>> dependencies;
   std::vector<std::string> args;
   std::shared_future<void> future;
@@ -114,7 +126,6 @@ private:
 
 #ifdef NOPP_IMPLEMENTATION
 #include <algorithm>
-#include <filesystem>
 #include <iostream>
 namespace NOPP {
 bool has_space(std::string str) {
@@ -182,31 +193,45 @@ void Step::run(NOPP &nopp) {
 
     // Run only when this step has some command to run
     if (args.size() > 0) {
-      // Log on the stdout
-      std::unique_lock lock{nopp.cout_mutex};
-      std::cout << "nopp: ";
-      for (auto &a : args) {
-        if (has_space(a))
-          std::cout << '\'' << a << "' ";
-        else
-          std::cout << a << ' ';
-      }
-      std::cout << '\n';
-      lock.unlock();
-
-      // Run execvp() with step's command
-      pid_t pid = fork();
-      if (pid == 0) {
-        std::vector<char *> buf;
-        for (auto &a : args) {
-          buf.push_back(const_cast<char *>(a.c_str()));
+      bool should_run = false;
+      if (conditions.size() <= 0) {
+        should_run = true;
+      } else {
+        for (auto &cond : conditions) {
+          if (cond()) {
+            should_run = true;
+            break;
+          }
         }
-        buf.push_back(0);
-        execvp(args[0].c_str(), buf.data());
       }
 
-      // Wait for this step to end
-      waitpid(pid, nullptr, 0);
+      if (should_run) {
+        // Log on the stdout
+        std::unique_lock lock{nopp.cout_mutex};
+        std::cout << "nopp: ";
+        for (auto &a : args) {
+          if (has_space(a))
+            std::cout << '\'' << a << "' ";
+          else
+            std::cout << a << ' ';
+        }
+        std::cout << '\n';
+        lock.unlock();
+
+        // Run execvp() with step's command
+        pid_t pid = fork();
+        if (pid == 0) {
+          std::vector<char *> buf;
+          for (auto &a : args) {
+            buf.push_back(const_cast<char *>(a.c_str()));
+          }
+          buf.push_back(0);
+          execvp(args[0].c_str(), buf.data());
+        }
+
+        // Wait for this step to end
+        waitpid(pid, nullptr, 0);
+      }
     }
 
     // This step has done running/there was nothing to run
@@ -221,6 +246,21 @@ Step::Step(std::span<const std::string> args) {
     this->args.push_back(a);
   }
   future = promise.get_future().share();
+}
+
+std::shared_ptr<Step> Step::add_cond(std::function<bool()> cond) {
+  conditions.push_back(cond);
+  return self.lock();
+}
+
+std::shared_ptr<Step> Step::in_out(std::filesystem::path input_file,
+                                   std::filesystem::path output_file) {
+  return add_cond([input_file, output_file] {
+    auto input_time = std::filesystem::last_write_time(input_file);
+    auto output_time = std::filesystem::last_write_time(output_file);
+
+    return input_time >= output_time;
+  });
 }
 
 NOPP::NOPP(int argc, char *argv[]) {
