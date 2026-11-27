@@ -101,7 +101,8 @@ public:
   void rebuild_urself();
 
   // It's buildin' time!
-  void build() { actions.at(selected_action)->run(*this); }
+  // Blocking. Waits for the building to end.
+  void build();
 
   // Get default action
   // Add steps as dependencies to run them when action runs
@@ -372,6 +373,12 @@ void NOPP::rebuild_urself() {
   rebuildng_urself_step->run(*this);
   rebuildng_urself_step->get_future().wait();
   execvp(argv[0], argv);
+}
+
+void NOPP::build() {
+  auto &action = actions.at(selected_action);
+  action->run(*this);
+  action->get_future().wait();
 }
 
 std::shared_ptr<Step> NOPP::action(std::string_view str) {
