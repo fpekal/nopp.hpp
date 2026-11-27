@@ -5,6 +5,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string_view>
 #include <sys/wait.h>
 #include <thread>
@@ -71,10 +72,12 @@ public:
   }
 
   // Wait for dependencies and then run this step on a new thread.
+  // `cout_mutex` is for logging `nopp: ...` lines. All dependencies get the
+  // same mutex, so logs won't get mixed together.
   //
   // Maybe this function should be rewritten to not block on waiting for
   // dependencies?
-  void run() {
+  void run(std::mutex &cout_mutex) {
     if (status != READY)
       return;
 
@@ -82,8 +85,8 @@ public:
       std::vector<std::future<void>> futures;
 
       for (auto &dep : dependencies) {
-        futures.push_back(std::async([&dep]() {
-          dep->run();
+        futures.push_back(std::async([&dep, &cout_mutex]() {
+          dep->run(cout_mutex);
           dep->get_future().wait();
         }));
       }
@@ -94,6 +97,7 @@ public:
 
     status = RUNNING;
     if (args.size() > 0) {
+      std::unique_lock lock{cout_mutex};
       std::cout << "nopp: ";
       for (auto &a : args) {
         if (has_space(a))
@@ -102,6 +106,7 @@ public:
           std::cout << a << ' ';
       }
       std::cout << '\n';
+      lock.unlock();
 
       running_thread = std::jthread{[this]() {
         pid_t pid = fork();
@@ -237,13 +242,13 @@ public:
     if (nopp_time > nopp_source_time)
       return;
 
-    rebuildng_urself_step->run();
+    rebuildng_urself_step->run(cout_mutex);
     rebuildng_urself_step->get_future().wait();
     execvp(argv[0], argv);
   }
 
   // It's buildin' time!
-  void build() { actions.at(selected_action)->run(); }
+  void build() { actions.at(selected_action)->run(cout_mutex); }
 
   // Get default action
   // Add steps as dependencies to run them when action runs
@@ -264,6 +269,8 @@ private:
 
   std::vector<std::pair<std::string, std::string>> options;
   char **argv;
+
+  std::mutex cout_mutex;
 };
 
 } // namespace NOPP
