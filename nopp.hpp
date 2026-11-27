@@ -366,7 +366,7 @@ void NOPP::rebuild_urself() {
   auto nopp_time = std::filesystem::last_write_time(argv[0]);
   auto nopp_source_time = std::filesystem::last_write_time("nopp.cpp");
 
-  if (nopp_time > nopp_source_time)
+  if (nopp_time >= nopp_source_time)
     return;
 
   rebuildng_urself_step->run(*this);
