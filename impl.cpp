@@ -34,4 +34,8 @@ std::optional<std::string> NOPP::option<std::string>(std::string_view str) {
 
   return {};
 }
+
+std::unique_lock<std::mutex> Step::get_cout_lock(NOPP &nopp) {
+  return std::unique_lock{nopp.cout_mutex};
+}
 } // namespace NOPP

@@ -16,6 +16,9 @@ namespace NOPP {
 
 bool has_space(std::string str);
 
+// Forward declaration
+class NOPP;
+
 // Step is a separate process
 // It can depend on another steps
 class Step {
@@ -77,7 +80,7 @@ public:
   //
   // Maybe this function should be rewritten to not block on waiting for
   // dependencies?
-  void run(std::mutex &cout_mutex) {
+  void run(NOPP &nopp) {
     if (status != READY)
       return;
 
@@ -85,8 +88,8 @@ public:
       std::vector<std::future<void>> futures;
 
       for (auto &dep : dependencies) {
-        futures.push_back(std::async([&dep, &cout_mutex]() {
-          dep->run(cout_mutex);
+        futures.push_back(std::async([&dep, &nopp]() {
+          dep->run(nopp);
           dep->get_future().wait();
         }));
       }
@@ -97,7 +100,7 @@ public:
 
     status = RUNNING;
     if (args.size() > 0) {
-      std::unique_lock lock{cout_mutex};
+      auto lock = get_cout_lock(nopp);
       std::cout << "nopp: ";
       for (auto &a : args) {
         if (has_space(a))
@@ -146,6 +149,8 @@ private:
     future = promise.get_future().share();
   }
 
+  std::unique_lock<std::mutex> get_cout_lock(NOPP &nopp);
+
   std::weak_ptr<Step> self;
 
   Status status = READY;
@@ -159,6 +164,8 @@ private:
 // Main class
 // Stores the building state
 class NOPP {
+  friend class Step;
+
 public:
   NOPP(int argc, char *argv[]) {
     this->argv = argv;
@@ -242,13 +249,13 @@ public:
     if (nopp_time > nopp_source_time)
       return;
 
-    rebuildng_urself_step->run(cout_mutex);
+    rebuildng_urself_step->run(*this);
     rebuildng_urself_step->get_future().wait();
     execvp(argv[0], argv);
   }
 
   // It's buildin' time!
-  void build() { actions.at(selected_action)->run(cout_mutex); }
+  void build() { actions.at(selected_action)->run(*this); }
 
   // Get default action
   // Add steps as dependencies to run them when action runs
