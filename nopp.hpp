@@ -38,35 +38,35 @@ public:
   // Create a new step
   static std::shared_ptr<Step> create(std::initializer_list<std::string> args);
 
-  // Create a new EMPTY task, put previous as the dependency and return this
-  // new task.
+  // Create a new EMPTY step, put previous as the dependency and return this
+  // new step.
   std::shared_ptr<Step> add();
 
-  // Create a new task, put previous as the dependency and return this new task.
+  // Create a new step, put previous as the dependency and return this new step.
   std::shared_ptr<Step> add(std::span<const std::string> args);
 
-  // Create a new task, put previous as the dependency and return this new task.
+  // Create a new step, put previous as the dependency and return this new step.
   std::shared_ptr<Step> add(std::initializer_list<std::string> args);
 
   // Add a dependency. Dependencies run before this step
   std::shared_ptr<Step> depend_on(std::shared_ptr<Step> other);
 
   // Add a dependency. Dependencies run before this step
-  // These dependencies run ONLY when this task run
+  // These dependencies run ONLY when this step run
   std::shared_ptr<Step> cond_depend_on(std::shared_ptr<Step> other);
 
   // Add a condition to fulfill.
-  // All conditions are OR-ed together. If any condition is true, the task won't
+  // All conditions are OR-ed together. If any condition is true, the step won't
   // be skipped.
   std::shared_ptr<Step> add_cond(std::function<bool()> cond);
 
   // Add a condition to fulfill.
-  // Run this task if input_file is newer than output_file.
+  // Run this step if input_file is newer than output_file.
   std::shared_ptr<Step> in_out(std::filesystem::path input_file,
                                std::filesystem::path output_file);
 
   // Add a condition to fulfill.
-  // Run this task if some modifier changed compared to the previous run
+  // Run this step if some modifier changed compared to the previous run
   template <class T>
   std::shared_ptr<Step> modifier(std::string_view identifier, T value);
 
