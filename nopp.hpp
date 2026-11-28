@@ -51,6 +51,10 @@ public:
   // Add a dependency. Dependencies run before this step
   std::shared_ptr<Step> depend_on(std::shared_ptr<Step> other);
 
+  // Add a dependency. Dependencies run before this step
+  // These dependencies run ONLY when this task run
+  std::shared_ptr<Step> cond_depend_on(std::shared_ptr<Step> other);
+
   // Add a condition to fulfill.
   // All conditions are OR-ed together. If any condition is true, the task won't
   // be skipped.
@@ -87,6 +91,7 @@ private:
   std::map<std::string, std::string> modifiers;
   std::vector<std::function<bool()>> conditions;
   std::vector<std::shared_ptr<Step>> dependencies;
+  std::vector<std::shared_ptr<Step>> conditioned_dependencies;
   std::vector<std::string> args;
   std::shared_future<void> future;
   std::promise<void> promise;
@@ -180,6 +185,11 @@ std::shared_ptr<Step> Step::depend_on(std::shared_ptr<Step> other) {
   return self.lock();
 }
 
+std::shared_ptr<Step> Step::cond_depend_on(std::shared_ptr<Step> other) {
+  conditioned_dependencies.push_back(other);
+  return self.lock();
+}
+
 void Step::run(NOPP &nopp) {
   // Run step only once
   if (status != READY)
@@ -188,7 +198,7 @@ void Step::run(NOPP &nopp) {
   status = RUNNING;
   // Separate thread!
   running_thread = std::jthread{[this, &nopp]() {
-    // Run all dependencies and wait for them
+    // Run unconditional dependencies and wait for them
     {
       std::vector<std::shared_future<void>> futures;
 
@@ -237,6 +247,20 @@ void Step::run(NOPP &nopp) {
 
       if (should_run_conditions || should_run_modifiers ||
           (modifiers.size() == 0 && conditions.size() == 0)) {
+        // Run CONDITIONAL dependencies and wait for them
+        // These run only if this step would run
+        {
+          std::vector<std::shared_future<void>> futures;
+
+          for (auto &dep : conditioned_dependencies) {
+            dep->run(nopp);
+            futures.push_back(dep->get_future());
+          }
+          for (auto &f : futures) {
+            f.wait();
+          }
+        }
+
         // Log on the stdout
         std::unique_lock lock{nopp.cout_mutex};
         std::cout << "nopp: ";
