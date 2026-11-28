@@ -71,8 +71,6 @@ public:
   std::shared_ptr<Step> modifier(std::string_view identifier, T value);
 
   // Wait for dependencies and then run this step on a new thread.
-  // `cout_mutex` is for logging `nopp: ...` lines. All dependencies get the
-  // same mutex, so logs won't get mixed together.
   void run(NOPP &nopp);
 
   // Get a future of this step.
