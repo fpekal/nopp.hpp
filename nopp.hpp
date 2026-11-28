@@ -287,8 +287,15 @@ std::shared_ptr<Step> Step::add_cond(std::function<bool()> cond) {
 std::shared_ptr<Step> Step::in_out(std::filesystem::path input_file,
                                    std::filesystem::path output_file) {
   return add_cond([input_file, output_file] {
-    auto input_time = std::filesystem::last_write_time(input_file);
-    auto output_time = std::filesystem::last_write_time(output_file);
+    std::filesystem::file_time_type input_time;
+    std::filesystem::file_time_type output_time;
+    try {
+      input_time = std::filesystem::last_write_time(input_file);
+      output_time = std::filesystem::last_write_time(output_file);
+    } catch (std::filesystem::filesystem_error e) {
+      // Files don't exist
+      return true;
+    }
 
     return input_time >= output_time;
   });
