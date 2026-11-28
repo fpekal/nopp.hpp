@@ -23,7 +23,8 @@ int main(int argc, char *argv[]) {
   fib_comp.push_back("fib.cpp");
   auto fib_o = NOPP::Step::create(fib_comp)
                    ->in_out("fib.cpp", "fib.o")
-                   ->in_out("fib.h", "fib.o");
+                   ->in_out("fib.h", "fib.o")
+                   ->modifier("memo", memo);
 
   auto linking = NOPP::Step::create({"g++", "-o", "main", "main.o", "fib.o"})
                      ->depend_on(main_o)
