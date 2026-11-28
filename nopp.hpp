@@ -1,5 +1,6 @@
 #pragma once
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <initializer_list>
 #include <map>
@@ -60,6 +61,11 @@ public:
   std::shared_ptr<Step> in_out(std::filesystem::path input_file,
                                std::filesystem::path output_file);
 
+  // Add a condition to fulfill.
+  // Run this task if some modifier changed compared to the previous run
+  template <class T>
+  std::shared_ptr<Step> modifier(std::string_view identifier, T value);
+
   // Wait for dependencies and then run this step on a new thread.
   // `cout_mutex` is for logging `nopp: ...` lines. All dependencies get the
   // same mutex, so logs won't get mixed together.
@@ -78,6 +84,7 @@ private:
   std::weak_ptr<Step> self;
 
   Status status = READY;
+  std::map<std::string, std::string> modifiers;
   std::vector<std::function<bool()>> conditions;
   std::vector<std::shared_ptr<Step>> dependencies;
   std::vector<std::string> args;
@@ -127,7 +134,9 @@ private:
 
 #ifdef NOPP_IMPLEMENTATION
 #include <algorithm>
+#include <fstream>
 #include <iostream>
+#include <string>
 namespace NOPP {
 bool has_space(std::string str) {
   return std::ranges::fold_left(
@@ -206,7 +215,31 @@ void Step::run(NOPP &nopp) {
         }
       }
 
-      if (should_run) {
+      bool should_run_modifiers = false;
+      std::filesystem::create_directory(".cache");
+      for (auto &mod : modifiers) {
+        auto cache_file = std::filesystem::path{".cache"} /
+                          std::to_string(std::hash<std::string>{}(mod.first));
+        if (std::filesystem::exists(cache_file)) {
+          std::ifstream file{cache_file, std::ios::binary};
+
+          std::stringstream ss;
+          ss << file.rdbuf();
+          ss.flush();
+          std::string file_content = ss.str();
+
+          should_run_modifiers |= mod.second != file_content;
+        } else {
+          should_run_modifiers = true;
+        }
+
+        {
+          std::ofstream file{cache_file, std::ios::binary};
+          file << mod.second;
+        }
+      }
+
+      if (should_run || should_run_modifiers) {
         // Log on the stdout
         std::unique_lock lock{nopp.cout_mutex};
         std::cout << "nopp: ";
@@ -262,6 +295,27 @@ std::shared_ptr<Step> Step::in_out(std::filesystem::path input_file,
 
     return input_time >= output_time;
   });
+}
+
+template <>
+std::shared_ptr<Step> Step::modifier<std::string>(std::string_view identifier,
+                                                  std::string value) {
+  modifiers.insert({std::string{identifier}, value});
+  return self.lock();
+}
+
+template <>
+std::shared_ptr<Step> Step::modifier<int>(std::string_view identifier,
+                                          int value) {
+  modifiers.insert({std::string{identifier}, std::to_string(value)});
+  return self.lock();
+}
+
+template <>
+std::shared_ptr<Step> Step::modifier<bool>(std::string_view identifier,
+                                           bool value) {
+  modifiers.insert({std::string{identifier}, std::to_string(value)});
+  return self.lock();
 }
 
 NOPP::NOPP(int argc, char *argv[]) {
