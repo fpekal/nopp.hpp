@@ -203,15 +203,11 @@ void Step::run(NOPP &nopp) {
 
     // Run only when this step has some command to run
     if (args.size() > 0) {
-      bool should_run = false;
-      if (conditions.size() <= 0) {
-        should_run = true;
-      } else {
-        for (auto &cond : conditions) {
-          if (cond()) {
-            should_run = true;
-            break;
-          }
+      bool should_run_conditions = false;
+      for (auto &cond : conditions) {
+        if (cond()) {
+          should_run_conditions = true;
+          break;
         }
       }
 
@@ -239,7 +235,8 @@ void Step::run(NOPP &nopp) {
         }
       }
 
-      if (should_run || should_run_modifiers) {
+      if (should_run_conditions || should_run_modifiers ||
+          (modifiers.size() == 0 && conditions.size() == 0)) {
         // Log on the stdout
         std::unique_lock lock{nopp.cout_mutex};
         std::cout << "nopp: ";
