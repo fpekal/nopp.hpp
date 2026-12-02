@@ -132,6 +132,7 @@ private:
 
   std::vector<std::pair<std::string, std::string>> options;
   char **argv;
+  int argc;
 
   std::mutex cout_mutex;
 };
@@ -383,6 +384,7 @@ std::shared_ptr<Step> Step::modifier<bool>(std::string_view identifier,
 
 NOPP::NOPP(int argc, char *argv[]) {
   this->argv = argv;
+  this->argc = argc;
   default_action = Step::create();
   actions.insert({"default", default_action});
 
@@ -461,7 +463,16 @@ void NOPP::rebuild_urself() {
 
   rebuildng_urself_step->run(*this);
   rebuildng_urself_step->get_future().wait();
-  execvp(argv[0], argv);
+
+  std::vector<char *> new_args;
+  new_args.reserve(argc + 2);
+  for (int i = 0; i < argc; ++i) {
+    new_args.push_back(argv[i]);
+  }
+  new_args.push_back(const_cast<char *>(std::string{"--rebuild-all"}.c_str()));
+  new_args.push_back(nullptr);
+
+  execvp(argv[0], new_args.data());
 }
 
 void NOPP::build() {
