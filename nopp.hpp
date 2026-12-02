@@ -149,6 +149,34 @@ bool has_space(std::string str) {
       str, false, [](bool prev, char c) { return prev || isspace(c); });
 }
 
+template <> std::optional<bool> NOPP::option<bool>(std::string_view str) {
+  for (auto &opt : options) {
+    if (opt.first == str)
+      return true;
+  }
+
+  return false;
+}
+
+template <> std::optional<int> NOPP::option<int>(std::string_view str) {
+  for (auto &opt : options) {
+    if (opt.first == str)
+      return std::stoi(opt.second);
+  }
+
+  return {};
+}
+
+template <>
+std::optional<std::string> NOPP::option<std::string>(std::string_view str) {
+  for (auto &opt : options) {
+    if (opt.first == str)
+      return opt.second;
+  }
+
+  return {};
+}
+
 std::shared_ptr<Step> Step::create() {
   auto ret = std::shared_ptr<Step>{new Step()};
   ret->self = ret;
@@ -200,9 +228,11 @@ void Step::run(NOPP &nopp) {
   if (status != READY)
     return;
 
+  auto rebuild_all = nopp.option<bool>("--rebuild-all").value();
+
   status = RUNNING;
   // Separate thread!
-  running_thread = std::jthread{[this, &nopp]() {
+  running_thread = std::jthread{[this, &nopp, rebuild_all]() {
     // Run unconditional dependencies and wait for them
     {
       std::vector<std::shared_future<void>> futures;
@@ -251,7 +281,7 @@ void Step::run(NOPP &nopp) {
       }
 
       if (should_run_conditions || should_run_modifiers ||
-          (modifiers.size() == 0 && conditions.size() == 0)) {
+          (modifiers.size() == 0 && conditions.size() == 0) || rebuild_all) {
         // Run CONDITIONAL dependencies and wait for them
         // These run only if this step would run
         {
@@ -420,34 +450,6 @@ NOPP::NOPP(int argc, char *argv[]) {
     options.push_back(new_option);
     new_option = {};
   }
-}
-
-template <> std::optional<bool> NOPP::option<bool>(std::string_view str) {
-  for (auto &opt : options) {
-    if (opt.first == str)
-      return true;
-  }
-
-  return false;
-}
-
-template <> std::optional<int> NOPP::option<int>(std::string_view str) {
-  for (auto &opt : options) {
-    if (opt.first == str)
-      return std::stoi(opt.second);
-  }
-
-  return {};
-}
-
-template <>
-std::optional<std::string> NOPP::option<std::string>(std::string_view str) {
-  for (auto &opt : options) {
-    if (opt.first == str)
-      return opt.second;
-  }
-
-  return {};
 }
 
 void NOPP::rebuild_urself() {
