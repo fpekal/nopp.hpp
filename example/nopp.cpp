@@ -8,7 +8,7 @@ int main(int argc, char *argv[]) {
   // Enable memoization in fib?
   auto memo = nopp.option<bool>("--memo").value();
 
-  auto main_o = NOPP::Step::create({"g++", "-c", "-o", "main.o", "main.cpp"})
+  auto main_o = NOPP::Step::bash("g++ -c -o main.o main.cpp")
                     ->in_out("main.cpp", "main.o")
                     ->in_out("fib.h", "main.o");
 

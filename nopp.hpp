@@ -38,6 +38,9 @@ public:
   // Create a new step
   static std::shared_ptr<Step> create(std::initializer_list<std::string> args);
 
+  // Create a new step, running a bash command
+  static std::shared_ptr<Step> bash(std::string_view command);
+
   // Create a new EMPTY step, put previous as the dependency and return this
   // new step.
   std::shared_ptr<Step> add();
@@ -160,6 +163,10 @@ std::shared_ptr<Step> Step::create(std::span<const std::string> args) {
 
 std::shared_ptr<Step> Step::create(std::initializer_list<std::string> args) {
   return create(std::span<const std::string>{args.begin(), args.size()});
+}
+
+std::shared_ptr<Step> Step::bash(std::string_view command) {
+  return create({"bash", "-c", std::string{command}});
 }
 
 std::shared_ptr<Step> Step::add() {
